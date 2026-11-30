@@ -1,6 +1,6 @@
 import type { AppContext } from '../../app.js';
 import { CATEGORIES } from '../../core/types.js';
-import { SecurePdfViewer } from '../../features/viewer.js';
+import { canPreviewFile, createSecureViewer, type SecureViewer } from '../../features/viewer.js';
 import { getClientIp } from '../../features/net.js';
 import { openShareModal } from './share-modal.js';
 import {
@@ -30,8 +30,8 @@ export async function fileView(ctx: AppContext, id: string): Promise<HTMLElement
   }
 
   const viewerHost = h('div', { class: 'viewer-host', hidden: true });
-  const isPdf = record.mime === 'application/pdf' || record.name.toLowerCase().endsWith('.pdf');
-  let viewer: SecurePdfViewer | null = null;
+  const canPreview = canPreviewFile(record.name, record.mime);
+  let viewer: SecureViewer | null = null;
 
   const closeViewer = (): void => {
     viewer?.destroy();
@@ -41,20 +41,22 @@ export async function fileView(ctx: AppContext, id: string): Promise<HTMLElement
   };
 
   const openViewer = async (): Promise<void> => {
-    if (!isPdf) {
-      toast('Pratinjau aman saat ini hanya untuk PDF. Format lain tetap terenkripsi di brankas.', 'info', 6000);
+    if (!canPreview) {
+      toast('Pratinjau aman saat ini hanya untuk PDF dan gambar. Format lain tetap terenkripsi di brankas.', 'info', 6000);
       return;
     }
     try {
       const { bytes } = await ctx.service.readFile(record.id);
       const ip = await getClientIp(ctx.settings.watermarkIp);
       viewerHost.hidden = false;
-      viewer = new SecurePdfViewer(viewerHost, bytes, {
+      const created = createSecureViewer(viewerHost, bytes, record.name, record.mime, {
         watermark: { webId: ctx.service.webId, ip, at: new Date().toISOString().replace('T', ' ').replace('Z', ' UTC') },
         onState: (state) => {
           if (state.error) toast(`Gagal merender: ${state.error}`, 'err');
         },
       });
+      if (!created) return;
+      viewer = created;
       ctx.cleanup(closeViewer);
       await viewer.mount();
       viewerHost.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -113,7 +115,7 @@ export async function fileView(ctx: AppContext, id: string): Promise<HTMLElement
       h(
         'div',
         { class: 'row gap-2' },
-        btn('Buka dokumen', 'primary', openViewer, { disabled: !isPdf }),
+        btn('Buka dokumen', 'primary', openViewer, { disabled: !canPreview }),
         btn('Bagikan', 'ghost', () => openShareModal(ctx, record)),
         btn('Ganti nama', 'ghost', rename),
         btn('Hapus', 'danger', remove),

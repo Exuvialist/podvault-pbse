@@ -5,7 +5,7 @@ import { SolidAdapter } from '../../storage/solid.js';
 import { getSolidSessionState } from '../../storage/solid-auth.js';
 import { isExpired } from '../../core/expiry.js';
 import { openShare, readShare, ShareError } from '../../features/share.js';
-import { SecurePdfViewer } from '../../features/viewer.js';
+import { createSecureViewer, type SecureViewer } from '../../features/viewer.js';
 import { badge, btn, emptyState, field, formatDate, h, input, toast } from './helpers.js';
 
 export async function publicShareView(ctx: AppContext, id: string, key: string, pod: string): Promise<HTMLElement> {
@@ -52,14 +52,12 @@ export async function publicShareView(ctx: AppContext, id: string, key: string, 
   const viewerHost = h('div', { class: 'viewer-host', hidden: true });
   const bodyHost = h('div', { class: 'share-body' });
 
-  let viewer: SecurePdfViewer | null = null;
+  let viewer: SecureViewer | null = null;
   const mount = async (passphrase?: string): Promise<void> => {
     try {
-      const { bytes } = await openShare(adapter, id, key, passphrase);
+      const { record: shareMeta, bytes } = await openShare(adapter, id, key, passphrase);
       viewer?.destroy();
-      bodyHost.replaceChildren(viewerHost);
-      viewerHost.hidden = false;
-      viewer = new SecurePdfViewer(viewerHost, bytes, {
+      const created = createSecureViewer(viewerHost, bytes, shareMeta.fileName, shareMeta.mime, {
         watermark: {
           webId: `penerima-eksternal@${id.slice(0, 8)}`,
           ip: 'ip-lokal',
@@ -69,8 +67,19 @@ export async function publicShareView(ctx: AppContext, id: string, key: string, 
           if (s.error) toast(`Gagal merender: ${s.error}`, 'err');
         },
       });
-      const active = viewer;
-      ctx.cleanup(() => active.destroy());
+      if (!created) {
+        bodyHost.replaceChildren(
+          emptyState(
+            'Format tidak mendukung pratinjau langsung',
+            `Berkas “${shareMeta.fileName}” berhasil didekripsi, tetapi pratinjau aman hanya mendukung PDF dan gambar (PNG/JPG/WEBP/GIF/SVG).`,
+          ),
+        );
+        return;
+      }
+      bodyHost.replaceChildren(viewerHost);
+      viewerHost.hidden = false;
+      viewer = created;
+      ctx.cleanup(() => created.destroy());
       await viewer.mount();
     } catch (err) {
       if (err instanceof ShareError) {
