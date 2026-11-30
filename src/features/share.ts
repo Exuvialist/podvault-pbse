@@ -25,6 +25,7 @@ export interface CreateShareOptions {
 export interface CreatedShare {
   record: ShareRecord;
   url: string;
+  aclWarning?: string;
 }
 
 export class ShareError extends Error {
@@ -83,7 +84,15 @@ export async function createShare(
   };
 
   await adapter.writeText(PATHS.share(id), JSON.stringify(record));
-  return { record, url: shareUrl(id, urlKey, opts.podUrl) };
+  let aclWarning: string | undefined;
+  if (adapter.setPublicRead) {
+    try {
+      await adapter.setPublicRead(PATHS.share(id), session.config.webId);
+    } catch (err) {
+      aclWarning = (err as Error).message;
+    }
+  }
+  return { record, url: shareUrl(id, urlKey, opts.podUrl), ...(aclWarning ? { aclWarning } : {}) };
 }
 
 /** Rebuild a share link for the owner (requires an unlocked session). */

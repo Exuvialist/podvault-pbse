@@ -127,4 +127,17 @@ describe('SolidAdapter', () => {
     await adapter.writeText('/vault/manifest.ttl', '@prefix pv: <https://podvault.example/ns#> .');
     expect((calls[0]?.init.headers as Record<string, string>)['Content-Type']).toContain('text/turtle');
   });
+
+  it('writes a W3C WAC public-read .acl sidecar while keeping owner control', async () => {
+    const { adapter, calls } = adapterWith(() => new Response(null, { status: 201 }));
+    await adapter.setPublicRead('/vault/shares/share-1.json', 'https://pod.test/profile#me');
+    expect(calls[0]?.url).toBe('https://pod.test/vault/shares/share-1.json.acl');
+    expect(calls[0]?.init.method).toBe('PUT');
+    expect((calls[0]?.init.headers as Record<string, string>)['Content-Type']).toContain('text/turtle');
+    const body = String(calls[0]?.init.body);
+    expect(body).toContain('acl:agent <https://pod.test/profile#me>');
+    expect(body).toContain('acl:agentClass foaf:Agent');
+    expect(body).toContain('acl:accessTo <https://pod.test/vault/shares/share-1.json>');
+    expect(body).toContain('acl:mode acl:Read.');
+  });
 });

@@ -1,4 +1,5 @@
 import type { AppContext } from '../../app.js';
+import { PATHS } from '../../core/types.js';
 import { isExpired } from '../../core/expiry.js';
 import { pruneShares, revokeShare, shareLinkFor } from '../../features/share.js';
 import { badge, btn, confirmDialog, copyText, emptyState, formatDate, h, toast } from './helpers.js';
@@ -17,6 +18,7 @@ export async function sharesView(ctx: AppContext): Promise<HTMLElement> {
       const copy = btn('Salin tautan', 'ghost', async () => {
         const session = ctx.service.unlocked;
         if (!session) return;
+        await ctx.adapter.setPublicRead?.(PATHS.share(share.id), session.config.webId).catch(() => {});
         const url = await shareLinkFor(session, share, ctx.settings.podUrl.trim());
         await copyText(url);
       });

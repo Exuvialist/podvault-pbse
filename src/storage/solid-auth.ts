@@ -58,16 +58,48 @@ export function getSolidSessionState(): SolidAuthState {
   };
 }
 
-export async function loginWithSolid(oidcIssuer: string): Promise<void> {
-  const issuer = oidcIssuer.trim();
-  if (!issuer) throw new Error('OIDC Issuer wajib diisi (contoh: https://solidcommunity.net)');
+export async function loginWithSolid(issuerOrWebId: string): Promise<void> {
+  const raw = issuerOrWebId.trim();
+  if (!raw) throw new Error('WebID atau URL Penyedia Solid wajib diisi (contoh: https://solidcommunity.net)');
+  const oidcIssuer = await resolveOidcIssuer(raw);
   globalThis.sessionStorage?.setItem(JUST_LOGGED_IN_KEY, '1');
   const redirectUrl = `${window.location.origin}${window.location.pathname}`;
   await login({
-    oidcIssuer: issuer,
+    oidcIssuer,
     redirectUrl,
     clientName: 'PodVault',
   });
+}
+
+/**
+ * Accepts either an OIDC issuer URL (https://solidcommunity.net) or a user's WebID / Pod URL
+ * (https://user.solidcommunity.net/profile/card#me) and resolves the `solid:oidcIssuer`.
+ */
+export async function resolveOidcIssuer(input: string): Promise<string> {
+  const normalized = /^https?:\/\//i.test(input) ? input : `https://${input}`;
+  const url = new URL(normalized);
+
+  const probe = async (target: string): Promise<string | null> => {
+    try {
+      const res = await globalThis.fetch(target, { headers: { Accept: 'text/turtle' } });
+      if (!res.ok) return null;
+      const turtle = await res.text();
+      const match = turtle.match(/(?:[a-zA-Z_][\w-]*:oidcIssuer|<http:\/\/www\.w3\.org\/ns\/solid\/terms#oidcIssuer>)\s+<([^>]+)>/);
+      return match?.[1] ? new URL(match[1], target).href : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const direct = await probe(url.href);
+  if (direct) return direct;
+
+  if (url.pathname === '/' || url.pathname === '') {
+    const viaCard = await probe(new URL('/profile/card', url).href);
+    if (viaCard) return viaCard;
+  }
+
+  return url.origin;
 }
 
 export async function logoutSolid(): Promise<void> {

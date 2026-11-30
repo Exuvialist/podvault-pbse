@@ -1,4 +1,7 @@
+export type StorageMode = 'solid' | 'local';
+
 export interface StoredSettings {
+  storageMode: StorageMode;
   podUrl: string;
   webId: string;
   token: string;
@@ -7,6 +10,7 @@ export interface StoredSettings {
 }
 
 export const DEFAULT_SETTINGS: StoredSettings = {
+  storageMode: 'solid',
   podUrl: '',
   webId: '',
   token: '',
@@ -28,12 +32,17 @@ function num(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback;
 }
 
+function mode(v: unknown, fallback: StorageMode): StorageMode {
+  return v === 'local' || v === 'solid' ? v : fallback;
+}
+
 export function loadSettings(): StoredSettings {
   try {
     const raw = globalThis.localStorage?.getItem(KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const p = JSON.parse(raw) as Record<string, unknown>;
     return {
+      storageMode: mode(p.storageMode, DEFAULT_SETTINGS.storageMode),
       podUrl: str(p.podUrl, DEFAULT_SETTINGS.podUrl),
       webId: str(p.webId, DEFAULT_SETTINGS.webId),
       token: str(p.token, DEFAULT_SETTINGS.token),

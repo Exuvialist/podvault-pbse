@@ -26,6 +26,7 @@ export interface AppContext {
   rerender(): void;
   lock(): void;
   updateSettings(patch: Partial<StoredSettings>): void;
+  switchToLocal(): Promise<void>;
   setTitle(title: string): void;
   cleanup(fn: () => void): void;
 }
@@ -55,25 +56,30 @@ export async function boot(): Promise<void> {
   settings = loadSettings();
   const solidAuth = await initSolidAuth();
 
-  if (solidAuth.justLoggedIn && solidAuth.isLoggedIn && solidAuth.podUrl) {
+  if (solidAuth.isLoggedIn && solidAuth.podUrl && (solidAuth.justLoggedIn || (settings.storageMode === 'solid' && !settings.podUrl.trim()))) {
     settings = {
       ...settings,
+      storageMode: 'solid',
       podUrl: solidAuth.podUrl,
       webId: solidAuth.webId ?? settings.webId,
       token: '',
     };
     saveSettings(settings);
-    if (!window.location.hash || window.location.hash === '#/settings') {
-      window.location.hash = '#/unlock';
+    if (solidAuth.justLoggedIn) {
+      if (!window.location.hash || window.location.hash === '#/settings') {
+        window.location.hash = '#/unlock';
+      }
+      toast(`Terhubung ke Solid Pod (${solidAuth.webId})`, 'ok', 5000);
     }
-    toast(`Terhubung ke Solid Pod (${solidAuth.webId})`, 'ok', 5000);
   }
 
   const adapter = buildAdapter(settings, solidAuth.fetchImpl);
   service = new VaultService(adapter);
 
   try {
-    await service.init();
+    if (settings.storageMode === 'local' || settings.podUrl.trim()) {
+      await service.init();
+    }
   } catch (err) {
     toast(`Penyimpanan tidak tersedia: ${(err as Error).message}`, 'err', 8000);
   }
@@ -88,7 +94,7 @@ export async function boot(): Promise<void> {
 
 function buildAdapter(s: StoredSettings, solidFetch?: typeof fetch): StorageAdapter {
   const podUrl = s.podUrl.trim();
-  if (podUrl) {
+  if (s.storageMode === 'solid' && podUrl) {
     return new SolidAdapter({
       baseUrl: podUrl,
       webId: s.webId,
@@ -165,6 +171,13 @@ function makeContext(adapter: StorageAdapter): AppContext {
       settings = { ...settings, ...patch };
       saveSettings(settings);
       armAutoLock();
+    },
+    switchToLocal: async () => {
+      settings = { ...settings, storageMode: 'local', podUrl: '', token: '' };
+      saveSettings(settings);
+      const local = new LocalAdapter();
+      await local.init();
+      service = new VaultService(local);
     },
     setTitle: (title) => {
       document.title = `${title} · PodVault`;
@@ -265,7 +278,7 @@ async function render(): Promise<void> {
             { class: 'row gap-2' },
             btn('Buka Pengaturan', 'primary', () => navigate('#/settings')),
             btn('Pakai Penyimpanan Lokal', 'ghost', () => {
-              settings = { ...settings, podUrl: '', token: '' };
+              settings = { ...settings, storageMode: 'local', podUrl: '', token: '' };
               saveSettings(settings);
               window.location.reload();
             }),

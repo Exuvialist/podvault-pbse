@@ -1,11 +1,92 @@
 import type { AppContext } from '../../app.js';
+import { loginWithSolid } from '../../storage/solid-auth.js';
 import { btn, field, h, input, toast } from './helpers.js';
 
 const MIN_PASSPHRASE = 12;
 
 export async function unlockView(ctx: AppContext): Promise<HTMLElement> {
+  if (ctx.settings.storageMode === 'solid' && !ctx.settings.podUrl.trim()) {
+    return welcomeChoice(ctx);
+  }
   const exists = await ctx.service.exists();
   return exists ? unlockExisting(ctx) : createNew(ctx);
+}
+
+function welcomeChoice(ctx: AppContext): HTMLElement {
+  const issuerOrWebId = input({
+    type: 'url',
+    value: ctx.settings.webId || 'https://solidcommunity.net',
+    placeholder: 'https://solidcommunity.net atau WebID Anda',
+    spellcheck: false,
+  });
+
+  const loginBtn = btn('Login via WebID Solid Pod', 'primary', undefined, { type: 'submit' });
+  const loginForm = h(
+    'form',
+    { class: 'auth-form' },
+    field(
+      'WebID atau Penyedia Solid',
+      issuerOrWebId,
+      'Masukkan https://solidcommunity.net atau WebID lengkap Anda (misal https://nama.solidcommunity.net/profile/card#me).',
+    ),
+    loginBtn,
+  );
+
+  loginForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    loginBtn.disabled = true;
+    try {
+      await loginWithSolid(issuerOrWebId.value);
+    } catch (err) {
+      toast(`Gagal login Solid Pod: ${(err as Error).message}`, 'err', 6000);
+      loginBtn.disabled = false;
+    }
+  });
+
+  const createOptions = h(
+    'div',
+    { class: 'stack gap-2', hidden: true },
+    h(
+      'p',
+      { class: 'muted small' },
+      'Penyimpanan utama PodVault adalah Solid Pod. Pilih lokasi penyimpanan brankas baru Anda:',
+    ),
+    btn('Buat Brankas di Solid Pod (Utama)', 'primary', async () => {
+      try {
+        await loginWithSolid(issuerOrWebId.value);
+      } catch (err) {
+        toast(`Gagal memulai login Solid: ${(err as Error).message}`, 'err', 6000);
+      }
+    }),
+    btn('Buat Brankas Lokal (IndexedDB)', 'ghost', async () => {
+      await ctx.switchToLocal();
+      ctx.rerender();
+    }),
+  );
+
+  const createToggleBtn = btn('Buat Brankas Baru', 'ghost', () => {
+    createOptions.hidden = !createOptions.hidden;
+  });
+
+  return authShell(
+    h(
+      'div',
+      { class: 'stack gap-2' },
+      h('h2', { class: 'auth-title' }, 'Mulai dengan PodVault'),
+      h('p', { class: 'muted' }, 'Penyimpanan utama terhubung ke Solid Pod Anda. Pilih cara masuk:'),
+      loginForm,
+      h('p', { class: 'small muted' }, 'Belum punya Solid Pod? ', h('a', { href: 'https://solidcommunity.net/.account/login/password/register/', target: '_blank', rel: 'noopener noreferrer', class: 'link' }, 'Daftar gratis di solidcommunity.net ↗')),
+      h('hr', { class: 'divider' }),
+      createToggleBtn,
+      createOptions,
+    ),
+    h(
+      'div',
+      { class: 'auth-footer' },
+      h('span', { class: 'muted' }, 'Penyimpanan utama: Solid Pod (WebID)'),
+      h('a', { href: '#/settings', class: 'link' }, 'Pengaturan'),
+    ),
+  );
 }
 
 function authShell(inner: HTMLElement, footer?: HTMLElement): HTMLElement {
@@ -45,7 +126,7 @@ function createNew(ctx: AppContext): HTMLElement {
   const webId = input({
     type: 'url',
     placeholder: 'https://demo.pod/profile#me',
-    value: ctx.settings.webId || '',
+    value: ctx.solidWebId || ctx.settings.webId || '',
     autocomplete: 'off',
     spellcheck: false,
   });

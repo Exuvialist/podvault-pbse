@@ -1,14 +1,18 @@
 import type { AppContext } from '../../app.js';
 import type { ShareRecord } from '../../core/types.js';
-import type { StorageAdapter } from '../../storage/adapter.js';
+import { StorageError, type StorageAdapter } from '../../storage/adapter.js';
 import { SolidAdapter } from '../../storage/solid.js';
+import { getSolidSessionState } from '../../storage/solid-auth.js';
 import { isExpired } from '../../core/expiry.js';
 import { openShare, readShare, ShareError } from '../../features/share.js';
 import { SecurePdfViewer } from '../../features/viewer.js';
 import { badge, btn, emptyState, field, formatDate, h, input, toast } from './helpers.js';
 
 export async function publicShareView(ctx: AppContext, id: string, key: string, pod: string): Promise<HTMLElement> {
-  const adapter: StorageAdapter = pod ? new SolidAdapter({ baseUrl: pod, webId: '' }) : ctx.adapter;
+  const solid = getSolidSessionState();
+  const adapter: StorageAdapter = pod
+    ? new SolidAdapter({ baseUrl: pod, webId: '', ...(solid.fetchImpl ? { fetchImpl: solid.fetchImpl } : {}) })
+    : ctx.adapter;
 
   const shell = (inner: HTMLElement): HTMLElement =>
     h(
@@ -30,6 +34,14 @@ export async function publicShareView(ctx: AppContext, id: string, key: string, 
   try {
     record = await readShare(adapter, id);
   } catch (err) {
+    if (err instanceof StorageError && err.code === 'auth') {
+      return shell(
+        emptyState(
+          'Akses ditolak oleh Pod pengirim',
+          'Berkas berbagi di Pod pengirim masih bersifat privat (HTTP 401/403). Minta pengirim menyalin ulang atau membuat ulang tautan berbagi dari versi PodVault terbaru agar izin baca publik (.acl) otomatis terpasang.',
+        ),
+      );
+    }
     return shell(emptyState('Pod tidak dapat dihubungi', `Tidak dapat membaca tautan: ${(err as Error).message}`));
   }
 

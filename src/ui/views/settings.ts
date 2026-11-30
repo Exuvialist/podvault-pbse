@@ -15,7 +15,7 @@ export async function settingsView(ctx: AppContext): Promise<HTMLElement> {
   const unlocked = ctx.service.isUnlocked;
 
   const issuer = input({ type: 'url', value: 'https://solidcommunity.net', placeholder: 'https://solidcommunity.net', spellcheck: false });
-  const usePod = input({ type: 'checkbox', checked: Boolean(ctx.settings.podUrl.trim()) });
+  const usePod = input({ type: 'checkbox', checked: ctx.settings.storageMode === 'solid' || Boolean(ctx.settings.podUrl.trim()) });
   const podUrl = input({ type: 'url', value: ctx.settings.podUrl, placeholder: 'https://namaanda.solidcommunity.net/', spellcheck: false });
   const token = input({ type: 'password', value: ctx.settings.token, placeholder: 'Opsional jika sudah Login Solid-OIDC', autocomplete: 'off' });
   const webId = input({ type: 'url', value: ctx.settings.webId || config?.webId || '', placeholder: 'https://namaanda.solidcommunity.net/profile/card#me', spellcheck: false });
@@ -36,7 +36,7 @@ export async function settingsView(ctx: AppContext): Promise<HTMLElement> {
             : null,
           btn('Logout Solid', 'ghost', async () => {
             await logoutSolid();
-            ctx.updateSettings({ podUrl: '', token: '' });
+            ctx.updateSettings({ storageMode: 'solid', podUrl: '', token: '' });
             window.location.reload();
           }),
         ),
@@ -102,6 +102,7 @@ export async function settingsView(ctx: AppContext): Promise<HTMLElement> {
         h('p', { class: 'notice' }, 'Mengganti penyimpanan akan memuat ulang aplikasi. Brankas di penyimpanan lama tidak ikut berpindah.'),
         btn('Simpan & muat ulang', 'ghost', () => {
           ctx.updateSettings({
+            storageMode: usePod.checked ? 'solid' : 'local',
             podUrl: usePod.checked ? podUrl.value.trim() : '',
             token: usePod.checked ? token.value.trim() : '',
             webId: webId.value.trim(),

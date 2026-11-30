@@ -67,7 +67,7 @@ export class SolidAdapter implements StorageAdapter {
   }
 
   async readText(path: string): Promise<string | null> {
-    const accept = path.endsWith('.ttl') ? 'text/turtle' : 'application/json';
+    const accept = path.endsWith('.ttl') || path.endsWith('.acl') ? 'text/turtle' : 'application/json';
     const res = await this.send(path, {
       method: 'GET',
       headers: this.headers({ Accept: accept }),
@@ -79,13 +79,38 @@ export class SolidAdapter implements StorageAdapter {
   }
 
   async writeText(path: string, text: string): Promise<void> {
-    const contentType = path.endsWith('.ttl') ? 'text/turtle; charset=utf-8' : 'application/json; charset=utf-8';
+    const contentType =
+      path.endsWith('.ttl') || path.endsWith('.acl')
+        ? 'text/turtle; charset=utf-8'
+        : 'application/json; charset=utf-8';
     const res = await this.send(path, {
       method: 'PUT',
       headers: this.headers({ 'Content-Type': contentType }),
       body: text,
     });
     if (!res.ok) this.fail(res.status, 'Tulis');
+  }
+
+  /** Grants public read access to a share resource via a W3C WAC `.acl` sidecar while preserving owner control. */
+  async setPublicRead(path: string, ownerWebId: string): Promise<void> {
+    const targetUrl = this.url(path);
+    const owner = (ownerWebId || this.opts.webId || '').trim();
+    const ownerBlock = /^https?:\/\//i.test(owner)
+      ? `<#owner>\n    a acl:Authorization;\n    acl:agent <${owner}>;\n    acl:accessTo <${targetUrl}>;\n    acl:mode acl:Read, acl:Write, acl:Control.\n\n`
+      : '';
+    const aclTurtle = [
+      '@prefix acl: <http://www.w3.org/ns/auth/acl#>.',
+      '@prefix foaf: <http://xmlns.com/foaf/0.1/>.',
+      '',
+      `${ownerBlock}<#public>`,
+      '    a acl:Authorization;',
+      '    acl:agentClass foaf:Agent;',
+      `    acl:accessTo <${targetUrl}>;`,
+      '    acl:mode acl:Read.',
+      '',
+    ].join('\n');
+    const aclPath = path.endsWith('.acl') ? path : `${path}.acl`;
+    await this.writeText(aclPath, aclTurtle);
   }
 
   /** Idempotent: deleting something that is already gone is not an error. */

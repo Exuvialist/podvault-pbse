@@ -50,11 +50,14 @@ export function openShareModal(ctx: AppContext, file: FileRecord): void {
             return;
           }
           try {
-            const { record, url } = await createShare(ctx.adapter, session, file, {
+            const { record, url, aclWarning } = await createShare(ctx.adapter, session, file, {
               hours: Number(hours.value),
               ...(passphrase ? { passphrase } : {}),
               ...(ctx.settings.podUrl.trim() ? { podUrl: ctx.settings.podUrl.trim() } : {}),
             });
+            if (aclWarning) {
+              toast(`Tautan dibuat, namun izin publik (.acl) gagal diatur: ${aclWarning}`, 'err', 7000);
+            }
             renderResult(dialog.root, url, record.expiresAt, Boolean(passphrase), passphrase);
           } catch (err) {
             toast(`Gagal membuat tautan: ${(err as Error).message}`, 'err', 6000);

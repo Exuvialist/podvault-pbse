@@ -25,4 +25,6 @@ export interface StorageAdapter {
   writeText(path: string, text: string): Promise<void>;
   remove(path: string): Promise<void>;
   list(prefix: string): Promise<string[]>;
+  /** Optional: grant public read access (e.g. Solid WAC .acl sidecar) for share blobs. */
+  setPublicRead?(path: string, ownerWebId: string): Promise<void>;
 }
