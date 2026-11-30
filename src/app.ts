@@ -54,7 +54,16 @@ let lockTimer: number | undefined;
 
 export async function boot(): Promise<void> {
   settings = loadSettings();
-  const solidAuth = await initSolidAuth();
+  const initialRoute = parseRoute();
+  const searchParams = new URLSearchParams(window.location.search);
+  const hasOidcCallback = searchParams.has('code') || searchParams.has('error');
+  const isPublicShare = initialRoute.name === 'share' && !hasOidcCallback;
+
+  // Never trigger Solid-OIDC silent session restore on public share links (#/share/...),
+  // otherwise an existing session in localStorage redirects away and strips the URL hash.
+  const solidAuth = isPublicShare
+    ? { isLoggedIn: false, justLoggedIn: false }
+    : await initSolidAuth(true);
 
   if (solidAuth.isLoggedIn && solidAuth.podUrl && (solidAuth.justLoggedIn || (settings.storageMode === 'solid' && !settings.podUrl.trim()))) {
     settings = {
@@ -77,7 +86,7 @@ export async function boot(): Promise<void> {
   service = new VaultService(adapter);
 
   try {
-    if (settings.storageMode === 'local' || settings.podUrl.trim()) {
+    if (!isPublicShare && (settings.storageMode === 'local' || settings.podUrl.trim())) {
       await service.init();
     }
   } catch (err) {

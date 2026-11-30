@@ -3,7 +3,7 @@
  * Provides one-click login to providers like solidcommunity.net and automatic
  * Pod storage URL discovery from the user's WebID profile card.
  */
-import { getDefaultSession, handleIncomingRedirect, login, logout } from '@inrupt/solid-client-authn-browser';
+import { EVENTS, getDefaultSession, handleIncomingRedirect, login, logout } from '@inrupt/solid-client-authn-browser';
 
 const JUST_LOGGED_IN_KEY = 'podvault.solid.justLoggedIn';
 
@@ -15,14 +15,25 @@ export interface SolidAuthState {
   justLoggedIn: boolean;
 }
 
-export async function initSolidAuth(): Promise<SolidAuthState> {
+export async function initSolidAuth(restorePreviousSession = true): Promise<SolidAuthState> {
+  const session = getDefaultSession();
+  session.events.on(EVENTS.SESSION_RESTORED, (urlBeforeRedirect) => {
+    try {
+      const target = new URL(urlBeforeRedirect);
+      const current = new URL(window.location.href);
+      if (target.origin === current.origin && target.hash && !current.hash) {
+        window.history.replaceState(null, '', `${current.pathname}${current.search}${target.hash}`);
+      }
+    } catch {
+      /* ignore malformed restore URL */
+    }
+  });
+
   try {
-    await handleIncomingRedirect({ restorePreviousSession: true });
+    await handleIncomingRedirect({ restorePreviousSession });
   } catch (err) {
     console.warn('Solid OIDC redirect handling failed:', err);
   }
-
-  const session = getDefaultSession();
   const justLoggedIn = globalThis.sessionStorage?.getItem(JUST_LOGGED_IN_KEY) === '1';
   if (justLoggedIn) {
     globalThis.sessionStorage?.removeItem(JUST_LOGGED_IN_KEY);
