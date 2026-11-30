@@ -80,7 +80,7 @@ export function getStandaloneDecryptorHtml(): string {
       font-size: 0.75rem;
       color: var(--muted);
     }
-    input[type="text"], input[type="file"] {
+    input[type="text"], input[type="password"], input[type="file"] {
       width: 100%;
       background: #0b1120;
       border: 1px solid var(--border);
@@ -90,9 +90,31 @@ export function getStandaloneDecryptorHtml(): string {
       font-size: 0.85rem;
       outline: none;
     }
-    input[type="text"]:focus {
+    input[type="text"]:focus, input[type="password"]:focus {
       border-color: var(--primary);
     }
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.5rem;
+    }
+    .mode-tab {
+      background: #0b1120;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 0.55rem 0.75rem;
+      font-size: 0.82rem;
+    }
+    .mode-tab:hover {
+      background: #131d33;
+      color: var(--text);
+    }
+    .mode-tab.is-active {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .hidden { display: none; }
     .mono {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
@@ -164,15 +186,35 @@ export function getStandaloneDecryptorHtml(): string {
 
     <div class="card">
       <div class="field">
-        <label for="masterKey">1. Kunci Universal (Master Key)</label>
+        <label>1. Metode Kunci Pembuka</label>
+        <div class="mode-tabs">
+          <button type="button" id="tabMaster" class="mode-tab is-active">Master Key (Hex / Base64)</button>
+          <button type="button" id="tabPass" class="mode-tab">Passphrase + config.json</button>
+        </div>
+      </div>
+
+      <div id="masterSection" class="field">
+        <label for="masterKey">Kunci Universal (Master Key)</label>
         <input type="text" id="masterKey" class="mono" placeholder="Tempel 64-karakter Hex atau Base64Url Master Key..." spellcheck="false" autocomplete="off">
         <span class="hint">Dapat diperoleh dari menu Pengaturan PodVault atau Emergency Recovery Sheet Anda.</span>
+      </div>
+
+      <div id="passSection" class="field hidden" style="gap: 0.9rem;">
+        <div class="field">
+          <label for="passphraseInput">Passphrase Brankas</label>
+          <input type="password" id="passphraseInput" placeholder="Masukkan passphrase brankas Anda..." autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="configInput">Berkas Konfigurasi Brankas (vault/config.json)</label>
+          <input type="file" id="configInput" accept=".json">
+          <span class="hint">Unduh file <code>config.json</code> dari folder <code>/vault/</code> di Solid Pod Anda.</span>
+        </div>
       </div>
 
       <div class="field">
         <label for="fileInput">2. Pilih Berkas Terenkripsi (.json)</label>
         <input type="file" id="fileInput" accept=".json">
-        <span class="hint">Berkas ciphertext (.json) yang diunduh dari Solid Pod atau antarmuka PodVault.</span>
+        <span class="hint">Berkas ciphertext (.json) yang diunduh dari folder <code>/vault/files/</code> di Solid Pod atau PodVault.</span>
       </div>
 
       <button id="decryptBtn" type="button">Dekripsi Dokumen Asli</button>
@@ -206,20 +248,68 @@ export function getStandaloneDecryptorHtml(): string {
       return Array.from(new Uint8Array(d)).map(b => b.toString(16).padStart(2, '0')).join('');
     }
 
+    async function resolveMasterKeyFromPassphrase(passphrase, configJsonText) {
+      const cfg = JSON.parse(configJsonText);
+      if (!cfg.kdf || !cfg.kdf.salt || !cfg.wrappedMasterKey) {
+        throw new Error('Berkas config.json tidak valid (atribut kdf / wrappedMasterKey tidak ada).');
+      }
+      const enc = new TextEncoder().encode(passphrase);
+      const baseKey = await crypto.subtle.importKey('raw', enc, 'PBKDF2', false, ['deriveKey']);
+      const kek = await crypto.subtle.deriveKey(
+        {
+          name: 'PBKDF2',
+          salt: fromB64u(cfg.kdf.salt),
+          iterations: cfg.kdf.iterations || 600000,
+          hash: 'SHA-256'
+        },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['decrypt']
+      );
+      try {
+        const mkBuf = await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: fromB64u(cfg.wrappedMasterKey.iv) },
+          kek,
+          fromB64u(cfg.wrappedMasterKey.ct)
+        );
+        return new Uint8Array(mkBuf);
+      } catch {
+        throw new Error('Passphrase salah atau config.json tidak cocok.');
+      }
+    }
+
+    let mode = 'master';
+    const tabMaster = document.getElementById('tabMaster');
+    const tabPass = document.getElementById('tabPass');
+    const masterSection = document.getElementById('masterSection');
+    const passSection = document.getElementById('passSection');
     const masterKeyInput = document.getElementById('masterKey');
+    const passphraseInput = document.getElementById('passphraseInput');
+    const configInput = document.getElementById('configInput');
     const fileInput = document.getElementById('fileInput');
     const decryptBtn = document.getElementById('decryptBtn');
     const statusBox = document.getElementById('statusBox');
 
+    tabMaster.addEventListener('click', () => {
+      mode = 'master';
+      tabMaster.classList.add('is-active');
+      tabPass.classList.remove('is-active');
+      masterSection.classList.remove('hidden');
+      passSection.classList.add('hidden');
+    });
+
+    tabPass.addEventListener('click', () => {
+      mode = 'passphrase';
+      tabPass.classList.add('is-active');
+      tabMaster.classList.remove('is-active');
+      passSection.classList.remove('hidden');
+      masterSection.classList.add('hidden');
+    });
+
     decryptBtn.addEventListener('click', async () => {
       statusBox.className = 'status-box';
       statusBox.innerHTML = '';
-
-      const keyStr = masterKeyInput.value.trim();
-      if (!keyStr) {
-        showError('Masukkan Kunci Universal (Master Key) terlebih dahulu.');
-        return;
-      }
 
       if (!fileInput.files || fileInput.files.length === 0) {
         showError('Pilih berkas terenkripsi (.json) terlebih dahulu.');
@@ -228,18 +318,40 @@ export function getStandaloneDecryptorHtml(): string {
 
       let masterKeyRaw;
       try {
-        if (/^[0-9a-fA-F]{64}$/.test(keyStr)) {
-          masterKeyRaw = hexToBytes(keyStr);
+        if (mode === 'master') {
+          const keyStr = masterKeyInput.value.trim();
+          if (!keyStr) {
+            showError('Masukkan Kunci Universal (Master Key) terlebih dahulu.');
+            return;
+          }
+          masterKeyRaw = /^[0-9a-fA-F]{64}$/.test(keyStr) ? hexToBytes(keyStr) : fromB64u(keyStr);
+          if (masterKeyRaw.length !== 32) {
+            throw new Error('Kunci harus berukuran 32 byte (256 bit).');
+          }
         } else {
-          masterKeyRaw = fromB64u(keyStr);
-        }
-        if (masterKeyRaw.length !== 32) {
-          throw new Error('Kunci harus berukuran 32 byte (256 bit).');
+          const pass = passphraseInput.value;
+          if (!pass) {
+            showError('Masukkan Passphrase brankas terlebih dahulu.');
+            return;
+          }
+          if (!configInput.files || configInput.files.length === 0) {
+            showError('Pilih berkas vault/config.json terlebih dahulu.');
+            return;
+          }
+          decryptBtn.disabled = true;
+          decryptBtn.textContent = 'Menurunkan kunci (PBKDF2)...';
+          const cfgText = await configInput.files[0].text();
+          masterKeyRaw = await resolveMasterKeyFromPassphrase(pass, cfgText);
         }
       } catch (err) {
-        showError('Format Master Key tidak valid: ' + err.message);
+        decryptBtn.disabled = false;
+        decryptBtn.textContent = 'Dekripsi Dokumen Asli';
+        showError(err.message);
         return;
       }
+
+      decryptBtn.disabled = false;
+      decryptBtn.textContent = 'Dekripsi Dokumen Asli';
 
       const file = fileInput.files[0];
       const reader = new FileReader();

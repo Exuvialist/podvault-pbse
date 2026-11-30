@@ -1,6 +1,7 @@
 import type { AppContext } from '../../app.js';
 import { loginWithSolid } from '../../storage/solid-auth.js';
-import { btn, field, h, input, toast } from './helpers.js';
+import { getStandaloneDecryptorHtml } from './decryptor-template.js';
+import { btn, downloadText, field, h, input, toast } from './helpers.js';
 
 const MIN_PASSPHRASE = 12;
 
@@ -90,6 +91,17 @@ function welcomeChoice(ctx: AppContext): HTMLElement {
 }
 
 function authShell(inner: HTMLElement, footer?: HTMLElement): HTMLElement {
+  const offlineDecryptor = h(
+    'div',
+    { class: 'stack gap-1' },
+    h('hr', { class: 'divider' }),
+    h('p', { class: 'small muted' }, 'Bebas vendor lock-in: mau berhenti memakai aplikasi web PodVault? Unduh alat dekripsi offline mandiri.'),
+    btn('Unduh Offline Decryptor (.html)', 'ghost', () => {
+      downloadText('podvault-offline-decryptor.html', getStandaloneDecryptorHtml(), 'text/html');
+      toast('Offline Decryptor (.html) diunduh', 'ok');
+    }),
+  );
+
   return h(
     'div',
     { class: 'auth-wrap' },
@@ -104,6 +116,7 @@ function authShell(inner: HTMLElement, footer?: HTMLElement): HTMLElement {
       ),
       inner,
       footer ?? null,
+      offlineDecryptor,
     ),
     h('p', { class: 'auth-legal muted' }, 'Kunci tidak pernah meninggalkan perangkat ini. Tidak ada server yang dapat membaca dokumen Anda.'),
   );
