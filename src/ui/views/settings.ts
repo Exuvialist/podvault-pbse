@@ -1,19 +1,66 @@
 import type { AppContext } from '../../app.js';
 import { verifyAudit } from '../../core/audit.js';
 import { toB64u, toHex } from '../../core/bytes.js';
+import { loginWithSolid, logoutSolid } from '../../storage/solid-auth.js';
 import { badge, btn, confirmDialog, copyText, downloadJson, downloadText, field, h, input, select, toast } from './helpers.js';
 import { getStandaloneDecryptorHtml } from './decryptor-template.js';
 
 export async function settingsView(ctx: AppContext): Promise<HTMLElement> {
-  const config = await ctx.service.readConfig();
+  let config = null;
+  try {
+    config = await ctx.service.readConfig();
+  } catch {
+    /* Pod may be unauthenticated or offline; keep settings accessible */
+  }
   const unlocked = ctx.service.isUnlocked;
 
+  const issuer = input({ type: 'url', value: 'https://solidcommunity.net', placeholder: 'https://solidcommunity.net', spellcheck: false });
   const usePod = input({ type: 'checkbox', checked: Boolean(ctx.settings.podUrl.trim()) });
-  const podUrl = input({ type: 'url', value: ctx.settings.podUrl, placeholder: 'https://pod.example.com/', spellcheck: false });
-  const token = input({ type: 'password', value: ctx.settings.token, placeholder: 'Bearer token (opsional untuk Pod publik)', autocomplete: 'off' });
-  const webId = input({ type: 'url', value: ctx.settings.webId || config?.webId || '', placeholder: 'https://pod.example.com/profile/card#me', spellcheck: false });
+  const podUrl = input({ type: 'url', value: ctx.settings.podUrl, placeholder: 'https://namaanda.solidcommunity.net/', spellcheck: false });
+  const token = input({ type: 'password', value: ctx.settings.token, placeholder: 'Opsional jika sudah Login Solid-OIDC', autocomplete: 'off' });
+  const webId = input({ type: 'url', value: ctx.settings.webId || config?.webId || '', placeholder: 'https://namaanda.solidcommunity.net/profile/card#me', spellcheck: false });
 
-  const podFields = h('div', { class: 'stack' }, field('URL Pod', podUrl, 'Contoh: Community Solid Server di http://localhost:3000/'), field('Access token', token, 'Fase 1 memakai Bearer token manual. OIDC + DPoP ada di Fase 2.'), field('WebID', webId));
+  const solidAuthBox = ctx.solidLoggedIn
+    ? h(
+        'div',
+        { class: 'stack gap-2' },
+        h('div', { class: 'row gap-2' }, badge('Solid-OIDC Terhubung', 'ok'), h('span', { class: 'mono small' }, ctx.solidWebId)),
+        h(
+          'div',
+          { class: 'row gap-2' },
+          ctx.settings.podUrl.trim()
+            ? h('a', { href: ctx.settings.podUrl.trim(), target: '_blank', rel: 'noopener noreferrer', class: 'btn btn-ghost' }, 'Buka Folder Pod (SolidOS) ↗')
+            : null,
+          ctx.solidWebId
+            ? h('a', { href: ctx.solidWebId, target: '_blank', rel: 'noopener noreferrer', class: 'btn btn-ghost' }, 'Buka Profil Solid ↗')
+            : null,
+          btn('Logout Solid', 'ghost', async () => {
+            await logoutSolid();
+            ctx.updateSettings({ podUrl: '', token: '' });
+            window.location.reload();
+          }),
+        ),
+      )
+    : h(
+        'div',
+        { class: 'stack gap-2' },
+        field('Penyedia Solid (OIDC Issuer)', issuer, 'Default: https://solidcommunity.net (atau penyedia Solid lain seperti https://login.inrupt.com).'),
+        btn('Login dengan Solid Pod', 'primary', async () => {
+          try {
+            await loginWithSolid(issuer.value);
+          } catch (err) {
+            toast(`Gagal memulai login Solid: ${(err as Error).message}`, 'err', 6000);
+          }
+        }),
+      );
+
+  const podFields = h(
+    'div',
+    { class: 'stack' },
+    field('URL Pod', podUrl, 'Terisi otomatis setelah login Solid, atau isi manual (misal http://localhost:3000/).'),
+    field('WebID', webId),
+    field('Access token manual (opsional)', token, 'Kosongkan jika memakai tombol Login dengan Solid Pod di atas.'),
+  );
   const syncPod = (): void => {
     podFields.hidden = !usePod.checked;
   };
@@ -47,11 +94,13 @@ export async function settingsView(ctx: AppContext): Promise<HTMLElement> {
       h(
         'section',
         { class: 'card' },
-        h('h2', { class: 'card-title' }, 'Penyimpanan'),
+        h('h2', { class: 'card-title' }, 'Penyimpanan & Koneksi Solid Pod'),
+        solidAuthBox,
+        h('hr', { class: 'divider' }),
         h('label', { class: 'check-row' }, usePod, h('span', {}, 'Gunakan Solid Pod (selain IndexedDB perangkat ini)')),
         podFields,
         h('p', { class: 'notice' }, 'Mengganti penyimpanan akan memuat ulang aplikasi. Brankas di penyimpanan lama tidak ikut berpindah.'),
-        btn('Simpan & muat ulang', 'primary', () => {
+        btn('Simpan & muat ulang', 'ghost', () => {
           ctx.updateSettings({
             podUrl: usePod.checked ? podUrl.value.trim() : '',
             token: usePod.checked ? token.value.trim() : '',

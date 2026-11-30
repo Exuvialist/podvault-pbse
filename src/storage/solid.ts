@@ -18,17 +18,22 @@ export class SolidAdapter implements StorageAdapter {
   readonly kind: StorageKind = 'solid';
   readonly label: string;
   private readonly base: string;
+  private readonly basePath: string;
   private readonly fetchImpl: typeof fetch;
 
   constructor(private readonly opts: SolidOptions) {
     this.base = opts.baseUrl.replace(/\/+$/, '');
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
     let host = opts.baseUrl;
+    let basePath = '';
     try {
-      host = new URL(opts.baseUrl).host;
+      const parsed = new URL(this.base);
+      host = parsed.host;
+      basePath = parsed.pathname.replace(/\/+$/, '');
     } catch {
       /* keep the raw string for the label */
     }
+    this.basePath = basePath;
     this.label = `Solid Pod · ${host}`;
   }
 
@@ -62,9 +67,10 @@ export class SolidAdapter implements StorageAdapter {
   }
 
   async readText(path: string): Promise<string | null> {
+    const accept = path.endsWith('.ttl') ? 'text/turtle' : 'application/json';
     const res = await this.send(path, {
       method: 'GET',
-      headers: this.headers({ Accept: 'application/json' }),
+      headers: this.headers({ Accept: accept }),
     });
     if (res.status === 404 || res.status === 410) return null;
     if (!res.ok) this.fail(res.status, 'Baca');
@@ -73,9 +79,10 @@ export class SolidAdapter implements StorageAdapter {
   }
 
   async writeText(path: string, text: string): Promise<void> {
+    const contentType = path.endsWith('.ttl') ? 'text/turtle; charset=utf-8' : 'application/json; charset=utf-8';
     const res = await this.send(path, {
       method: 'PUT',
-      headers: this.headers({ 'Content-Type': 'application/json; charset=utf-8' }),
+      headers: this.headers({ 'Content-Type': contentType }),
       body: text,
     });
     if (!res.ok) this.fail(res.status, 'Tulis');
@@ -89,8 +96,8 @@ export class SolidAdapter implements StorageAdapter {
   }
 
   /**
-   * Light Turtle parse: collects every `<IRI>` in the container document.
-   * It is not a full parser; a Pod that returns JSON-LD instead is not supported yet.
+   * Light Turtle parse: collects child `<IRI>` entries in the container document.
+   * Supports both absolute IRIs (NSS) and relative IRIs (Community Solid Server).
    */
   async list(prefix: string): Promise<string[]> {
     const containerPath = prefix.endsWith('/') ? prefix : `${prefix}/`;
@@ -104,11 +111,20 @@ export class SolidAdapter implements StorageAdapter {
     const containerUrl = this.url(containerPath);
 
     const out = new Set<string>();
-    for (const match of body.matchAll(/<([^>\s]+)>/g)) {
-      const iri = match[1] as string;
-      if (!iri.startsWith(containerUrl) || iri === containerUrl) continue;
+    for (const match of body.matchAll(/<([^>\s]*)>/g)) {
+      const rawIri = (match[1] ?? '').trim();
+      if (!rawIri || rawIri.startsWith('#')) continue;
       try {
-        out.add(new URL(iri).pathname);
+        const resolved = new URL(rawIri, containerUrl);
+        if (!resolved.href.startsWith(containerUrl) || resolved.href === containerUrl) continue;
+        if (resolved.pathname.endsWith('/') || resolved.pathname.endsWith('.acl') || resolved.pathname.endsWith('.meta')) {
+          continue;
+        }
+        const relPath =
+          this.basePath && resolved.pathname.startsWith(this.basePath)
+            ? resolved.pathname.slice(this.basePath.length)
+            : resolved.pathname;
+        out.add(relPath);
       } catch {
         /* skip malformed */
       }

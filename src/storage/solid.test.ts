@@ -96,4 +96,35 @@ describe('SolidAdapter', () => {
     const { adapter } = adapterWith(() => new Response('', { status: 404 }));
     expect(await adapter.list('/vault/shares/')).toEqual([]);
   });
+
+  it('resolves relative IRIs returned by Community Solid Server and ignores meta/acl', async () => {
+    const turtle = `
+      @prefix ldp: <http://www.w3.org/ns/ldp#>.
+      <> a ldp:Container, ldp:BasicContainer;
+        ldp:contains <a.json>, <b.json>, <.acl>, <.meta>, <subdir/>.
+      <a.json> a ldp:Resource.
+      <b.json> a ldp:Resource.
+    `;
+    const { adapter } = adapterWith(() => new Response(turtle, { status: 200 }));
+    expect(await adapter.list('/vault/files/')).toEqual(['/vault/files/a.json', '/vault/files/b.json']);
+  });
+
+  it('strips subpath baseUrl when listing child resources', async () => {
+    const turtle = `
+      @prefix ldp: <http://www.w3.org/ns/ldp#>.
+      <> ldp:contains <doc-1.json>.
+    `;
+    const adapter = new SolidAdapter({
+      baseUrl: 'https://pod.test/public/',
+      webId: 'https://pod.test/profile/card#me',
+      fetchImpl: (async () => new Response(turtle, { status: 200 })) as typeof fetch,
+    });
+    expect(await adapter.list('/vault/files/')).toEqual(['/vault/files/doc-1.json']);
+  });
+
+  it('PUTs Turtle manifest with text/turtle content type', async () => {
+    const { adapter, calls } = adapterWith(() => new Response(null, { status: 201 }));
+    await adapter.writeText('/vault/manifest.ttl', '@prefix pv: <https://podvault.example/ns#> .');
+    expect((calls[0]?.init.headers as Record<string, string>)['Content-Type']).toContain('text/turtle');
+  });
 });

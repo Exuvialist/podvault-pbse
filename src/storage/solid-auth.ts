@@ -1,0 +1,107 @@
+/**
+ * Solid-OIDC authentication helper using @inrupt/solid-client-authn-browser.
+ * Provides one-click login to providers like solidcommunity.net and automatic
+ * Pod storage URL discovery from the user's WebID profile card.
+ */
+import { getDefaultSession, handleIncomingRedirect, login, logout } from '@inrupt/solid-client-authn-browser';
+
+const JUST_LOGGED_IN_KEY = 'podvault.solid.justLoggedIn';
+
+export interface SolidAuthState {
+  isLoggedIn: boolean;
+  webId?: string;
+  podUrl?: string;
+  fetchImpl?: typeof fetch;
+  justLoggedIn: boolean;
+}
+
+export async function initSolidAuth(): Promise<SolidAuthState> {
+  try {
+    await handleIncomingRedirect({ restorePreviousSession: true });
+  } catch (err) {
+    console.warn('Solid OIDC redirect handling failed:', err);
+  }
+
+  const session = getDefaultSession();
+  const justLoggedIn = globalThis.sessionStorage?.getItem(JUST_LOGGED_IN_KEY) === '1';
+  if (justLoggedIn) {
+    globalThis.sessionStorage?.removeItem(JUST_LOGGED_IN_KEY);
+  }
+
+  if (!session.info.isLoggedIn || !session.info.webId) {
+    return { isLoggedIn: false, justLoggedIn: false };
+  }
+
+  const webId = session.info.webId;
+  const fetchImpl = session.fetch.bind(session);
+  const podUrl = await discoverPodStorage(webId, fetchImpl);
+
+  return {
+    isLoggedIn: true,
+    webId,
+    podUrl,
+    fetchImpl,
+    justLoggedIn,
+  };
+}
+
+export function getSolidSessionState(): SolidAuthState {
+  const session = getDefaultSession();
+  if (!session.info.isLoggedIn || !session.info.webId) {
+    return { isLoggedIn: false, justLoggedIn: false };
+  }
+  return {
+    isLoggedIn: true,
+    webId: session.info.webId,
+    fetchImpl: session.fetch.bind(session),
+    justLoggedIn: false,
+  };
+}
+
+export async function loginWithSolid(oidcIssuer: string): Promise<void> {
+  const issuer = oidcIssuer.trim();
+  if (!issuer) throw new Error('OIDC Issuer wajib diisi (contoh: https://solidcommunity.net)');
+  globalThis.sessionStorage?.setItem(JUST_LOGGED_IN_KEY, '1');
+  const redirectUrl = `${window.location.origin}${window.location.pathname}`;
+  await login({
+    oidcIssuer: issuer,
+    redirectUrl,
+    clientName: 'PodVault',
+  });
+}
+
+export async function logoutSolid(): Promise<void> {
+  try {
+    await logout();
+  } catch {
+    /* ignore logout network errors */
+  }
+}
+
+/**
+ * Reads the WebID profile Turtle document and extracts `pim:storage` / `space:storage`.
+ * Falls back to the WebID origin if the predicate is absent or unreachable.
+ */
+export async function discoverPodStorage(webId: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<string> {
+  const fallback = (() => {
+    try {
+      return `${new URL(webId).origin}/`;
+    } catch {
+      return '';
+    }
+  })();
+
+  try {
+    const res = await fetchImpl(webId, { headers: { Accept: 'text/turtle' } });
+    if (!res.ok) return fallback;
+    const turtle = await res.text();
+    // Match `space:storage <...>`, `pim:storage <...>`, or `<http://www.w3.org/ns/pim/space#storage> <...>`
+    const match = turtle.match(/(?:[a-zA-Z_][\w-]*:storage|<http:\/\/www\.w3\.org\/ns\/pim\/space#storage>)\s+<([^>]+)>/);
+    if (match?.[1]) {
+      return new URL(match[1], webId).href;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}

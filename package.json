@@ -15,6 +15,7 @@
     "sample:pdf": "node scripts/make-sample-pdf.mjs"
   },
   "dependencies": {
+    "@inrupt/solid-client-authn-browser": "^5.0.3",
     "pdfjs-dist": "^6.4.299",
     "qrcode": "^1.5.4"
   },
